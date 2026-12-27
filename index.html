@@ -1,0 +1,101 @@
+﻿<!DOCTYPE html>
+<html lang="en-us">
+<head>
+  <meta charset="utf-8">
+  <title>Gilla</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: sans-serif; color: #fff; }
+    #unity-canvas { width: 100%; height: 100%; display: block; }
+    #loading-overlay { position: fixed; inset: 0; background: #0d0d12; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 9999; }
+    #loading-title { font-size: 2rem; font-weight: bold; margin-bottom: 16px; }
+    #progress-wrap { width: 320px; height: 14px; background: #222; border-radius: 7px; overflow: hidden; }
+    #progress-bar { width: 0%; height: 100%; background: #4f8ef7; transition: width 0.2s; }
+    #status-text { margin-top: 10px; font-size: 0.9rem; color: #aaa; }
+  </style>
+</head>
+<body>
+  <div id="loading-overlay">
+    <div id="loading-title">Awdrelikesmath:)</div>
+    <div id="progress-wrap"><div id="progress-bar"></div></div>
+    <div id="status-text">Starting...</div>
+  </div>
+  <canvas id="unity-canvas"></canvas>
+
+  <script>
+    const USE_JSDELIVR = false;
+    const GITHUB_USER = "YOUR_USERNAME";
+    const DATA_PARTS = 29;
+    const WASM_PARTS = 5;
+
+    const repos = USE_JSDELIVR
+      ? [1, 2, 3, 4, 5, 6].map(n => "https://jsdelivr.net" + GITHUB_USER + "/gilla-" + n + "@main")
+      : ["."];
+
+    const dataUrls = [];
+    for (let i = 0; i < DATA_PARTS; i++) {
+      const repo = repos[Math.min(Math.floor(i / 6), repos.length - 1)];
+      dataUrls.push(repo + "/game-release.data.part" + i);
+    }
+
+    const wasmUrls = [];
+    for (let i = 0; i < WASM_PARTS; i++) {
+      wasmUrls.push(repos[repos.length - 1] + "/game-release.wasm.part" + i);
+    }
+
+    const bar = document.getElementById("progress-bar");
+    const status = document.getElementById("status-text");
+    let completed = 0;
+    const totalChunks = dataUrls.length + wasmUrls.length;
+
+    async function fetchAndMerge(urls, mimeType) {
+      const buffers = [];
+      for (let i = 0; i < urls.length; i++) {
+        const res = await fetch(urls[i]);
+        if (!res.ok) throw new Error("HTTP " + res.status + " on " + urls[i]);
+        buffers.push(await res.arrayBuffer());
+        completed++;
+        const pct = Math.round((completed / totalChunks) * 80);
+        bar.style.width = pct + "%";
+        status.textContent = "Downloaded " + completed + "/" + totalChunks + " (" + pct + "%)";
+      }
+      return URL.createObjectURL(new Blob(buffers, { type: mimeType }));
+    }
+
+    (async () => {
+      try {
+        const dataBlobUrl = await fetchAndMerge(dataUrls, "application/octet-stream");
+        const wasmBlobUrl = await fetchAndMerge(wasmUrls, "application/wasm");
+
+        status.textContent = "Loading Unity engine...";
+        const loaderScript = document.createElement("script");
+        loaderScript.src = repos[0] + "/game-release.loader.js";
+        loaderScript.onerror = () => { status.textContent = "Error: Could not load game-release.loader.js"; };
+        loaderScript.onload = () => {
+          createUnityInstance(document.querySelector("#unity-canvas"), {
+            dataUrl: dataBlobUrl,
+            frameworkUrl: repos[0] + "/game-release.framework.js",
+            codeUrl: wasmBlobUrl,
+            streamingAssetsUrl: "StreamingAssets",
+            companyName: "DefaultCompany",
+            productName: "Gilla",
+            productVersion: "1.0"
+          }, (unityProgress) => {
+            const pct = Math.round(80 + unityProgress * 20);
+            bar.style.width = pct + "%";
+            status.textContent = "Starting engine... " + pct + "%";
+          }).then(() => {
+            document.getElementById("loading-overlay").style.display = "none";
+          }).catch((e) => {
+            status.textContent = "Unity Error: " + e;
+            console.error(e);
+          });
+        };
+        document.body.appendChild(loaderScript);
+      } catch (err) {
+        status.textContent = "Error: " + err.message;
+        console.error(err);
+      }
+    })();
+  </script>
+</body>
+</html>
